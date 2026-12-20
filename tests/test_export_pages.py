@@ -586,3 +586,24 @@ async def test_export_ndjson_preserves_unicode_line_separators(mode: str) -> Non
                 assert len(exported.rows) == 1
                 assert exported.rows[0]["claim"] == row["claim"]
                 assert exported.next_cursor == "next-page"
+
+
+@MODES
+@pytest.mark.parametrize("resume", [False, True])
+async def test_iter_reviews_rejects_replayed_page_before_yield(mode: str, resume: bool) -> None:
+    # Simulate a server replaying the last successful page, including its cursor.
+    replay = page(cursor="checkpoint", truncated=True)
+    with Server(lambda request, index: Reply(body=replay)) as server:
+        async with session(mode, server.url) as client:
+            iterator = client.iter_reviews(ORG, filters={"cursor": "checkpoint"} if resume else {})
+            consumed = []
+            with pytest.raises(ProoflineError) as raised:
+                if hasattr(iterator, "__aiter__"):
+                    async for item in iterator:
+                        consumed.append(item.id)
+                else:
+                    for item in iterator:
+                        consumed.append(item.id)
+            assert raised.value.type == "urn:proofline:sdk:invalid-pagination"
+            assert len(consumed) == (0 if resume else 1)
+        assert len(server.requests) == (1 if resume else 2)
